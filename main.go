@@ -33,10 +33,10 @@ func runSqlite3(sqlite3 string, dbPath string, command string) []byte {
 	return outputBytes
 }
 
-func guessEprjPath(projectDir string, projectName string) (string, error) {
+func guessEprjPath(projectDir string, projectName string, projectExtension string) (string, error) {
 	for _, potentialFileName := range []string{
-		projectName + ".eprj",
-		"." + projectName + ".eprj",
+		projectName + "." + projectExtension,
+		"." + projectName + "." + projectExtension,
 	} {
 		potentialFile := filepath.Join(projectDir, potentialFileName)
 		_, err := os.Stat(potentialFile)
@@ -50,15 +50,15 @@ func guessEprjPath(projectDir string, projectName string) (string, error) {
 	return "", os.ErrNotExist
 }
 
-func commandSave(sqlite3 string, project string, projectDir string, projectName string) (bool, error) {
+func commandSave(sqlite3 string, project string, projectDir string, projectName string, projectExtension string) (bool, error) {
 	eprjPath := ""
-	if strings.HasSuffix(project, ".eprj") {
+	if strings.HasSuffix(project, "."+projectExtension) {
 		eprjPath = project
 		if _, err := os.Stat(eprjPath); err != nil && os.IsNotExist(err) {
 			return false, err
 		}
 	} else {
-		guessPath, err := guessEprjPath(projectDir, projectName)
+		guessPath, err := guessEprjPath(projectDir, projectName, projectExtension)
 		if err != nil {
 			return false, err
 		}
@@ -114,7 +114,7 @@ func commandSave(sqlite3 string, project string, projectDir string, projectName 
 				}
 			}
 			processedTreeNames = append(processedTreeNames, treeName)
-			documentSqlPath := filepath.Join(projectDir, projectName+"_"+treeName+".eprj.sql")
+			documentSqlPath := filepath.Join(projectDir, projectName+"_"+treeName+"."+projectExtension+".sql")
 			log.Println("Extract document", documentUuid, treeName, "into", documentSqlPath)
 			dataStrOutput := runSqlite3(sqlite3, tmpSqlite3Path,
 				fmt.Sprintf(`SELECT "dataStr" FROM "documents" WHERE uuid = '%s'`, documentUuid))
@@ -135,9 +135,9 @@ WHERE "uuid" = '%s';
 		}
 	}
 	schema := runSqlite3(sqlite3, tmpSqlite3Path, ".schema --nosys")
-	schemaSqlPath := filepath.Join(projectDir, projectName+".schema.eprj.sql")
+	schemaSqlPath := filepath.Join(projectDir, projectName+".schema."+projectExtension+".sql")
 	dump := runSqlite3(sqlite3, tmpSqlite3Path, ".dump --data-only")
-	eprjSqlPath := filepath.Join(projectDir, projectName+".eprj.sql")
+	eprjSqlPath := filepath.Join(projectDir, projectName+"."+projectExtension+".sql")
 	isInitEprjSql := false
 	if _, err = os.Stat(eprjSqlPath); err != nil && os.IsNotExist(err) {
 		isInitEprjSql = true
@@ -154,10 +154,10 @@ WHERE "uuid" = '%s';
 	return isInitEprjSql, nil
 }
 
-func commandOpen(sqlite3 string, project string, projectDir string, projectName string) string {
+func commandOpen(sqlite3 string, project string, projectDir string, projectName string, projectExtension string) string {
 	eprjSqlPath := ""
 	schemaSqlPath := ""
-	if strings.HasSuffix(project, ".eprj.sql") {
+	if strings.HasSuffix(project, "."+projectExtension+".sql") {
 		eprjSqlPath = project
 		_, err := os.Stat(eprjSqlPath)
 		if err != nil {
@@ -165,12 +165,12 @@ func commandOpen(sqlite3 string, project string, projectDir string, projectName 
 				log.Panic(err)
 			}
 		}
-		schemaSqlPath = strings.TrimSuffix(eprjSqlPath, ".eprj.sql") + ".schema.eprj.sql"
+		schemaSqlPath = strings.TrimSuffix(eprjSqlPath, "."+projectExtension+".sql") + ".schema." + projectExtension + ".sql"
 	} else {
-		eprjSqlPath = filepath.Join(projectDir, projectName+".eprj.sql")
-		schemaSqlPath = filepath.Join(projectDir, projectName+".schema.eprj.sql")
+		eprjSqlPath = filepath.Join(projectDir, projectName+"."+projectExtension+".sql")
+		schemaSqlPath = filepath.Join(projectDir, projectName+".schema."+projectExtension+".sql")
 	}
-	eprjPath := filepath.Join(projectDir, projectName+".eprj")
+	eprjPath := filepath.Join(projectDir, projectName+"."+projectExtension)
 	_, err := os.Stat(eprjPath)
 	if err == nil || !os.IsNotExist(err) {
 		backupDir := filepath.Join(projectDir, projectName+"_backup")
@@ -182,7 +182,7 @@ func commandOpen(sqlite3 string, project string, projectDir string, projectName 
 			log.Panic(err)
 		}
 		eprjBackupPath := filepath.Join(projectDir, projectName+"_backup",
-			projectName+time.Now().Format("20060102150405")+".eprj")
+			projectName+time.Now().Format("20060102150405")+"."+projectExtension)
 		log.Println("Moving", eprjPath, "to", backupDir)
 		err = os.Rename(eprjPath, eprjBackupPath)
 		if err != nil {
@@ -201,7 +201,7 @@ func commandOpen(sqlite3 string, project string, projectDir string, projectName 
 	}
 	for _, projectDirFile := range projectDirFiles {
 		if strings.HasPrefix(projectDirFile.Name(), projectName+"_") &&
-			strings.HasSuffix(projectDirFile.Name(), ".eprj.sql") {
+			strings.HasSuffix(projectDirFile.Name(), "."+projectExtension+".sql") {
 			documentSqlPath := filepath.Join(projectDir, projectDirFile.Name())
 			log.Println("Load", documentSqlPath)
 			runSqlite3(sqlite3, eprjPath, fmt.Sprintf(`.read %q`, documentSqlPath))
@@ -295,7 +295,9 @@ func main() {
 	projectDir := filepath.Dir(project)
 	projectName := filepath.Base(project)
 	projectName = strings.TrimSuffix(projectName, ".sql")
-	projectName = strings.TrimSuffix(projectName, ".eprj")
+	projectNameSplited := strings.Split(projectName, ".")
+	projectName = projectNameSplited[0]
+	projectExtension := projectNameSplited[1]
 	projectName = strings.TrimPrefix(projectName, ".")
 	sqlite3, created, err := prebuilt.ExtractSqlite3(projectDir)
 	if created {
@@ -316,21 +318,21 @@ func main() {
 		log.Println("Found sqlite3 at", sqlite3)
 	}
 	if command == "save" {
-		_, err := commandSave(sqlite3, project, projectDir, projectName)
+		_, err := commandSave(sqlite3, project, projectDir, projectName, projectExtension)
 		if err != nil {
 			log.Panic(err)
 		}
 	} else if command == "open" {
-		eprjPath := commandOpen(sqlite3, project, projectDir, projectName)
+		eprjPath := commandOpen(sqlite3, project, projectDir, projectName, projectExtension)
 		if !*flagNoStart {
 			startEasyEda(eprjPath)
 		}
 	} else if command == "sync" {
-		_, err := commandSave(sqlite3, project, projectDir, projectName)
+		_, err := commandSave(sqlite3, project, projectDir, projectName, projectExtension)
 		if err != nil && !os.IsNotExist(err) {
 			log.Panic(err)
 		}
-		eprjPath := commandOpen(sqlite3, project, projectDir, projectName)
+		eprjPath := commandOpen(sqlite3, project, projectDir, projectName, projectExtension)
 		if !*flagNoStart {
 			startEasyEda(eprjPath)
 		}
